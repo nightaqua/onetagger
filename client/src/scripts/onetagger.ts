@@ -715,6 +715,11 @@ class OneTagger {
                 this.onQuickTagEvent('onDeleteTrack');
             }
 
+            // Select all tracks
+            if (event.code == "KeyA" && (event.ctrlKey || event.metaKey)) {
+                this.onQuickTagEvent('selectAll');
+            }
+
             return true;
         }
 

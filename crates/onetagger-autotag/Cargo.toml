@@ -27,6 +27,7 @@ reqwest = { version = "0.13", features = [
     "blocking",
     "rustls",
 ], default-features = false }
+uuid = { version = "1.10", features = ["v4"] }
 
 songrec = { git = "https://github.com/Marekkon5/SongRec.git" }
 

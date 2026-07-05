@@ -84,14 +84,18 @@ impl Musixmatch {
                 ("q_track", title),
             ])?;
 
-        // Captcha, retry
+        // Captcha - back off like MusicBrainz's rate limiting instead of failing the whole
+        // file after a handful of tries. The captcha wall is usually a temporary IP-level
+        // throttle that clears on its own, so keep waiting (capped delay) rather than giving
+        // up; if it's still blocked after a long while, skip lyrics for this track instead of
+        // erroring the entire autotag result for it.
         if r.message.header.status_code == 401 {
-            if retry_count >= 3 {
-                error!("Musixmatch captcha too many retries reached!");
+            if retry_count >= 8 {
+                warn!("Musixmatch captcha still active after {retry_count} retries, skipping lyrics for this track");
                 self.fetch_token()?;
-                return Err(anyhow!("Too many retries!"));
+                return Ok(MusixmatchMacroCallsBody { macro_calls: HashMap::new() });
             }
-            let delay = 2u64.pow(retry_count + 3);
+            let delay = 2u64.pow(retry_count + 3).min(120);
             warn!("Musixmatch captcha, waiting for {delay}s...");
             std::thread::sleep(Duration::from_secs(delay));
             return self.fetch_lyrics(title, artist, retry_count + 1);

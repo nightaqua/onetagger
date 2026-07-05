@@ -135,7 +135,9 @@ impl Spotify {
     /// Fetch audio features for track id
     pub fn audio_features(&self, _id: &TrackId) -> Result<AudioFeatures, Error> {
         // self.rate_limit_wrap(|s| s.spotify.track_features(id.to_owned()))
-        return Err(anyhow!("Spotify deprecated AudioFeatures"))
+        return Err(anyhow!(
+            "Spotify's Audio Features API is no longer available to regular apps (restricted to Extended Quota Mode since Nov 2024) - this feature cannot work with a standard Spotify API key"
+        ))
     }
 
     /// Fetch full album

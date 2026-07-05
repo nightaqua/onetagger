@@ -579,6 +579,17 @@ onMounted(() => {
             case 'focusSearch':
                 break
 
+            // Select all currently visible (filtered) tracks
+            case 'selectAll':
+                for (const t of tracks.value) {
+                    $1t.addQTTrack(t);
+                }
+                if (tracks.value.length > 0) {
+                    selectionCursor = tracks.value.length - 1;
+                    selectionDirection = 1;
+                }
+                break
+
             case 'quickTagLoad':
                 if ($1t.settings.value.quickTag.trackIndex == -1 || $1t.quickTag.value.tracks.length == 0 || $1t.lock.value.locked) return;
                 // Reload last opened track track

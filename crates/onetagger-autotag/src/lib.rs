@@ -259,12 +259,16 @@ impl TrackImpl for Track {
         if config.tag_enabled(SupportedTag::DiscNumber) && self.disc_number.is_some() {
             tag.set_field(Field::DiscNumber, vec![self.disc_number.clone().unwrap().to_string()], config.overwrite_tag(SupportedTag::DiscNumber));
         }
-        // Track number
-        if config.tag_enabled(SupportedTag::TrackNumber) && self.track_number.is_some() {
-            match config.tag_enabled(SupportedTag::TrackTotal) {
-                true => tag.set_track_number(&self.track_number.as_ref().unwrap().to_string_with_zeroes(config.track_number_leading_zeroes), self.track_total.clone(), config.overwrite_tag(SupportedTag::TrackNumber)),
-                false => tag.set_track_number(&self.track_number.as_ref().unwrap().to_string_with_zeroes(config.track_number_leading_zeroes), None, config.overwrite_tag(SupportedTag::TrackNumber)),
-            }
+        // Track number / track total. These share a single tag frame in most formats, so
+        // Track Total must still write the number - but it shouldn't require Track Number to
+        // also be enabled, and should respect its own overwrite setting (previously it was
+        // silently dropped whenever only "Track Total" was checked, not "Track Number").
+        let track_number_enabled = config.tag_enabled(SupportedTag::TrackNumber);
+        let track_total_enabled = config.tag_enabled(SupportedTag::TrackTotal);
+        if (track_number_enabled || track_total_enabled) && self.track_number.is_some() {
+            let track_total = track_total_enabled.then(|| self.track_total.clone()).flatten();
+            let overwrite = config.overwrite_tag(SupportedTag::TrackNumber) || config.overwrite_tag(SupportedTag::TrackTotal);
+            tag.set_track_number(&self.track_number.as_ref().unwrap().to_string_with_zeroes(config.track_number_leading_zeroes), track_total, overwrite);
         }
         // Lyrics
         if config.tag_enabled(SupportedTag::SyncedLyrics) && self.lyrics.is_some() {
