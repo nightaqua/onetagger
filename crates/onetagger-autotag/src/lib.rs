@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use anyhow::Error;
 use onetagger_renamer::{Renamer, RenamerConfig, TemplateParser};
 use rand::seq::SliceRandom;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::path::{Path, PathBuf};
 use std::fs::File;
@@ -38,10 +38,10 @@ pub mod audiofeatures;
 pub use platforms::{AUTOTAGGER_PLATFORMS, AutotaggerPlatforms};
 
 
-lazy_static::lazy_static! {
-    /// Stop tagging global variable
-    pub static ref STOP_TAGGING: AtomicBool = AtomicBool::new(false);
-}
+/// Re-exported from onetagger-shared so existing `onetagger_autotag::STOP_TAGGING` /
+/// `crate::STOP_TAGGING` references keep working - platform-level retry loops in
+/// onetagger-platforms need to see the same flag, and that crate sits below this one.
+pub use onetagger_shared::STOP_TAGGING;
 
 pub trait TaggerConfigExt {
     /// Add custom platform configs to the default config

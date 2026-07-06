@@ -116,7 +116,9 @@ impl Shazam {
             }
             let secs = 8 + 2u64.pow(retry);
             warn!("Shazam rate limit, retrying in {secs}s...");
-            std::thread::sleep(Duration::from_secs(secs));
+            if !onetagger_shared::interruptible_sleep(Duration::from_secs(secs)) {
+                return Err(anyhow!("Tagging stopped by user"));
+            }
             return Self::recognize_song_from_signature(signature, retry + 1);
         }
 

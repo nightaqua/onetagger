@@ -35,6 +35,36 @@ pub const COMMIT: &'static str = env!("COMMIT");
 lazy_static::lazy_static! {
     /// Saved tokens and such from WebServer so other modules can access it
     pub static ref WEBSERVER_CALLBACKS: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
+
+    /// Set when the user hits "Stop" on a running tag/audio-features batch. Lives here
+    /// (rather than in onetagger-autotag) so onetagger-platforms's own retry/backoff waits
+    /// can check it too - those two crates can't see each other's statics since platforms
+    /// is a dependency of autotag, not the other way around.
+    pub static ref STOP_TAGGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+}
+
+/// Sleep in small steps, bailing out early if `STOP_TAGGING` gets set mid-wait.
+/// Returns `false` if interrupted, `true` if the full duration elapsed normally.
+///
+/// Platform retry/backoff loops (rate limits, captchas) used to `thread::sleep` the whole
+/// delay in one go, which meant the "Stop" button could hang for minutes if a worker thread
+/// was mid-backoff when the user clicked it - the flag was only checked between files, never
+/// during a wait already in progress.
+pub fn interruptible_sleep(duration: std::time::Duration) -> bool {
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
+    const STEP: Duration = Duration::from_millis(200);
+    let deadline = Instant::now() + duration;
+    loop {
+        if STOP_TAGGING.load(Ordering::SeqCst) {
+            return false;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return true;
+        }
+        std::thread::sleep(remaining.min(STEP));
+    }
 }
 
 /// Setup onetagger logging and panic hooks

@@ -110,7 +110,12 @@ impl Spotify {
                             }
 
                             warn!("Spotify rate limit hit, sleeping for: {delay}s...");
-                            std::thread::sleep(Duration::from_secs(delay));
+                            // Interruptible: this could block up to 600s otherwise, and
+                            // STOP_TAGGING is only checked between files, not mid-sleep - a
+                            // worker stuck here made "Stop" look hung.
+                            if !onetagger_shared::interruptible_sleep(Duration::from_secs(delay)) {
+                                return Err(anyhow!("Tagging stopped by user"));
+                            }
                             return self.rate_limit_wrap(f);
                         }
                         return Err(anyhow!("Unknown Spotify status code: {}", r.status()));

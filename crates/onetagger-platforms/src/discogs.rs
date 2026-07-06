@@ -90,7 +90,12 @@ impl Discogs {
         debug!("Discogs rate limit remaining: {}", rate_limit_remaining);
         if rate_limit_remaining < 1 {
             warn!("Discogs rate limit hit! Waiting 10s...");
-            sleep(Duration::from_secs(10));
+            // Interruptible: this can recurse indefinitely while rate-limited, and
+            // STOP_TAGGING is only checked between files otherwise - a worker stuck here
+            // made "Stop" look hung.
+            if !onetagger_shared::interruptible_sleep(Duration::from_secs(10)) {
+                return Err(anyhow!("Tagging stopped by user"));
+            }
             return self.get(url, query);
         }
 

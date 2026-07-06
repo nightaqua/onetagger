@@ -33,13 +33,24 @@ impl Musixmatch {
 
     /// Get Musixmatch token
     fn fetch_token(&self) -> Result<(), Error> {
+        self.fetch_token_retry(0)
+    }
+
+    fn fetch_token_retry(&self, retry_count: u32) -> Result<(), Error> {
         debug!("Fetching Musixmatch token");
         let t: Value = self.get("token.get", &[("user_language", "en")])?;
-        // Capcha retry
+        // Capcha retry - was unbounded before (retried every 10s forever), which combined
+        // with the STOP_TAGGING flag only being checked between files meant a captcha'd token
+        // fetch could hang the whole batch (and the Stop button) indefinitely.
         if t["message"]["header"]["status_code"].as_i64() == Some(401) {
+            if retry_count >= 8 {
+                return Err(anyhow!("Musixmatch captcha still active after {retry_count} retries, giving up on token fetch"));
+            }
             warn!("Musixmatch capcha when getting token! Waiting for 10s...");
-            std::thread::sleep(Duration::from_secs(10));
-            return self.fetch_token();
+            if !onetagger_shared::interruptible_sleep(Duration::from_secs(10)) {
+                return Err(anyhow!("Tagging stopped by user"));
+            }
+            return self.fetch_token_retry(retry_count + 1);
         }
         let token = t["message"]["body"]["user_token"].as_str().ok_or(anyhow!("Couldn't fetch the token"))?.to_string();
         *self.token.lock().unwrap() = Some(token);
@@ -97,7 +108,11 @@ impl Musixmatch {
             }
             let delay = 2u64.pow(retry_count + 3).min(120);
             warn!("Musixmatch captcha, waiting for {delay}s...");
-            std::thread::sleep(Duration::from_secs(delay));
+            // Interruptible: a worker thread deep in this backoff used to make "Stop" hang
+            // for minutes, since the flag was only checked between files, never mid-sleep.
+            if !onetagger_shared::interruptible_sleep(Duration::from_secs(delay)) {
+                return Err(anyhow!("Tagging stopped by user"));
+            }
             return self.fetch_lyrics(title, artist, retry_count + 1);
         }
 
