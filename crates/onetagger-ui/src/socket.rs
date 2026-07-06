@@ -621,10 +621,11 @@ async fn handle_message(text: &str, websocket: &mut WebSocket, context: &mut Soc
         // Apply the tags from manual tagger
         Action::ManualTagApply { matches, path, config } => {
             match onetagger_autotag::manual_tagger_apply(matches, path, &config) {
-                Ok(_) => {
+                Ok(warning) => {
                     send_socket(websocket, json!({
                         "action": "manualTagApplied",
-                        "status": "ok"
+                        "status": "ok",
+                        "warning": warning
                     })).await.ok();
                 },
                 Err(e) => {

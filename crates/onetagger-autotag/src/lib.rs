@@ -1302,12 +1302,18 @@ pub fn manual_tagger(path: impl AsRef<Path>, config: &TaggerConfig) -> Result<Re
 }
 
 /// Apply manual tag results
-pub fn manual_tagger_apply(mut matches: Vec<TrackMatch>, path: impl AsRef<Path>, config: &TaggerConfig) -> Result<(), Error> {
+/// Returns `Ok(None)` on a clean apply, `Ok(Some(warning))` if it applied but one or more
+/// selected matches couldn't be fully extended (merged with whatever sparse data they had
+/// instead of being dropped), and `Err` only if writing to the file itself failed.
+pub fn manual_tagger_apply(mut matches: Vec<TrackMatch>, path: impl AsRef<Path>, config: &TaggerConfig) -> Result<Option<String>, Error> {
     if matches.is_empty() {
-        return Ok(())
+        return Ok(None)
     }
-    
-    // Extend each match
+
+    // Extend each match. Previously any failure here was only warn!-logged, so the user had
+    // no way of knowing the saved tags might be missing fields from one of their selected
+    // platforms - collect them instead so the caller can surface a warning.
+    let mut extend_warnings = vec![];
     for m in matches.iter_mut() {
         // Get platform
         let mut autotagger_platforms = AUTOTAGGER_PLATFORMS.lock().unwrap();
@@ -1315,6 +1321,7 @@ pub fn manual_tagger_apply(mut matches: Vec<TrackMatch>, path: impl AsRef<Path>,
             Some(p) => p,
             None => {
                 warn!("Invalid platform: {}", m.track.platform);
+                extend_warnings.push(format!("Unknown platform: {}", m.track.platform));
                 continue;
             },
         };
@@ -1322,6 +1329,7 @@ pub fn manual_tagger_apply(mut matches: Vec<TrackMatch>, path: impl AsRef<Path>,
             Ok(s) => s,
             Err(e) => {
                 error!("Failed creating platform source for platform: {}. {e}", m.track.platform);
+                extend_warnings.push(format!("Couldn't reach {}: {e}", m.track.platform));
                 continue;
             }
         };
@@ -1329,7 +1337,10 @@ pub fn manual_tagger_apply(mut matches: Vec<TrackMatch>, path: impl AsRef<Path>,
         debug!("Extending track on: {}", m.track.platform);
         match s.extend_track(&mut m.track, config) {
             Ok(_) => {},
-            Err(e) => warn!("Failed extending track using: {}. {e}", m.track.platform),
+            Err(e) => {
+                warn!("Failed extending track using: {}. {e}", m.track.platform);
+                extend_warnings.push(format!("Failed fetching full details from {}: {e}", m.track.platform));
+            },
         }
     }
 
@@ -1341,5 +1352,10 @@ pub fn manual_tagger_apply(mut matches: Vec<TrackMatch>, path: impl AsRef<Path>,
 
     // Save
     track.merge_styles(&config.styles_options).write_to_file(&path, &config)?;
-    Ok(())
+
+    if extend_warnings.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(format!("Track saved, but some data may be incomplete: {}", extend_warnings.join("; "))))
+    }
 }

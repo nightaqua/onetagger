@@ -41,42 +41,50 @@ impl Traxsource {
         for track_element in track_list.select(&track_selector) {
             // Get title
             let mut selector = Selector::parse("div.title").unwrap();
-            let title_elem = track_element.select(&selector).next().unwrap();
+            let title_elem = track_element.select(&selector).next()
+                .ok_or_else(|| anyhow!("Traxsource page structure changed (missing div.title) - the site may have updated its layout"))?;
             let title_vec = title_elem.text().collect::<Vec<_>>();
-            let title = title_vec[0].to_owned();
+            let title = title_vec.get(0).ok_or_else(|| anyhow!("Traxsource track title was empty"))?.to_string();
             let (version, duration) = match title_vec.len() {
                 3 => {
                     // Remove space at end because of duration
                     let mut v = title_vec[1].to_owned();
                     v.pop();
                     // Parse duration
-                    let duration = MatchingUtils::parse_duration(title_vec[2]).unwrap();
+                    let duration = MatchingUtils::parse_duration(title_vec[2])?;
                     (Some(v), duration)
                 },
-                _ => (None, MatchingUtils::parse_duration(title_vec[1]).unwrap())
+                _ => (None, MatchingUtils::parse_duration(
+                    title_vec.get(1).ok_or_else(|| anyhow!("Traxsource title layout changed - missing duration text"))?
+                )?)
             };
 
             // Get URL, ID
             selector = Selector::parse("a").unwrap();
-            let title_link = title_elem.select(&selector).next().unwrap();
-            let title_href = title_link.value().attr("href").unwrap();
+            let title_link = title_elem.select(&selector).next()
+                .ok_or_else(|| anyhow!("Traxsource page structure changed (missing track link)"))?;
+            let title_href = title_link.value().attr("href")
+                .ok_or_else(|| anyhow!("Traxsource track link is missing href"))?;
             let mut track_id = title_href.replace("/track/", "");
-            track_id = track_id[..track_id.find("/").unwrap()].to_string();
+            track_id = track_id[..track_id.find("/").ok_or_else(|| anyhow!("Traxsource track URL format changed"))?].to_string();
             let url = format!("https://www.traxsource.com{}", title_href);
 
             // Artists
             selector = Selector::parse("div.artists a").unwrap();
-            let artists: Vec<String> = track_element.select(&selector).map(|e| {
-                e.text().collect::<Vec<_>>().first().unwrap().to_owned().to_owned()
+            let artists: Vec<String> = track_element.select(&selector).filter_map(|e| {
+                e.text().collect::<Vec<_>>().first().map(|s| s.to_string())
             }).collect();
-            
+
             // Label
             selector = Selector::parse("div.label").unwrap();
-            let label = track_element.select(&selector).next().unwrap().text().collect::<Vec<_>>().first().unwrap().to_owned();
-            
+            let label = track_element.select(&selector).next()
+                .and_then(|e| e.text().collect::<Vec<_>>().first().map(|s| s.to_string()))
+                .unwrap_or_default();
+
             // Key, BPM
             selector = Selector::parse("div.key-bpm").unwrap();
-            let key_bpm_values = track_element.select(&selector).next().unwrap().text().collect::<Vec<_>>();
+            let key_bpm_values = track_element.select(&selector).next()
+                .map(|e| e.text().collect::<Vec<_>>()).unwrap_or_default();
             let mut key = None;
             let mut bpm: Option<i64> = None;
             if key_bpm_values.len() == 2 {
@@ -85,28 +93,28 @@ impl Traxsource {
                     .replace("min", "m"));
                 bpm = key_bpm_values[1].to_owned().parse().ok();
             }
-            
+
             // Genre
             selector = Selector::parse("div.genre").unwrap();
             let genre = track_element.select(&selector).next().map(|e| e.text().collect::<Vec<_>>().first().map(|v| v.to_string())).flatten();
 
-            // Release date
+            // Release date - missing/unparseable date isn't fatal, just leaves release_date unset
             selector = Selector::parse("div.r-date").unwrap();
-            let release_date_raw = track_element.select(&selector).next().unwrap().text().collect::<Vec<_>>().first().unwrap().to_owned();
-            let release_date_clean = release_date_raw.replace("Pre-order for ", "");
-            let release_date = release_date_clean.trim().to_owned();
+            let release_date = track_element.select(&selector).next()
+                .and_then(|e| e.text().collect::<Vec<_>>().first().map(|s| s.to_string()))
+                .map(|raw| raw.replace("Pre-order for ", "").trim().to_owned());
 
             // Art
             selector = Selector::parse("div.thumb img").unwrap();
-            let art_url = track_element.select(&selector).next().unwrap().attr("src").map(String::from);
+            let art_url = track_element.select(&selector).next().and_then(|e| e.attr("src")).map(String::from);
 
             // Create track
             tracks.push(Track {
                 platform: "traxsource".to_string(),
                 version, artists, bpm, key, title, url,
                 album_artists: vec![],
-                label: Some(label.to_string()),
-                release_date: NaiveDate::parse_from_str(&release_date, "%Y-%m-%d").ok(),
+                label: Some(label),
+                release_date: release_date.and_then(|d| NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok()),
                 genres: genre.map(|g| vec![g]).unwrap_or_default(),
                 track_id: Some(track_id),
                 release_id: None,
@@ -130,19 +138,22 @@ impl Traxsource {
         let data = String::from_utf8(minify_html::minify(data.as_bytes(), &minify_html::Cfg::new()))?;
         let document = Html::parse_document(&data);
 
-        // Select album element
+        // Select album element - critical (needed for album + release_id), so a missing
+        // element here is a real error rather than a silent skip.
         let mut selector = Selector::parse("div.ttl-info.ellip a").unwrap();
-        let album_element = document.select(&selector).next().unwrap();
-        let album_url = album_element.value().attr("href").unwrap();
+        let album_element = document.select(&selector).next()
+            .ok_or_else(|| anyhow!("Traxsource page structure changed (missing album link) - the site may have updated its layout"))?;
+        let album_url = album_element.value().attr("href")
+            .ok_or_else(|| anyhow!("Traxsource album link is missing href"))?.to_string();
         let album_text = album_element.text().collect::<Vec<_>>();
-        track.album = Some(album_text.first().unwrap().to_owned().to_owned());
+        track.album = Some(album_text.first().ok_or_else(|| anyhow!("Traxsource album title was empty"))?.to_string());
 
         // Get release id
         let release_id = album_url.replace("/title/", "");
-        track.release_id = Some(release_id[..release_id.find("/").unwrap()].to_string());
+        track.release_id = Some(release_id[..release_id.find("/").ok_or_else(|| anyhow!("Traxsource album URL format changed"))?].to_string());
 
         // Album metadata
-        if !album_meta { 
+        if !album_meta {
             return Ok(());
         }
         let data = self.client.get(format!("https://www.traxsource.com{}", album_url))
@@ -152,32 +163,39 @@ impl Traxsource {
         let data = String::from_utf8(minify_html::minify(data.as_bytes(), &minify_html::Cfg::new()))?;
         let document = Html::parse_document(&data);
 
+        // Everything past this point is supplementary metadata - if Traxsource's page layout
+        // changes and one of these elements goes missing, skip that one field rather than
+        // failing the whole extend (which would otherwise discard the album/release_id we
+        // already have).
+
         // Select catalog number
         selector = Selector::parse("div.cat-rdate").unwrap();
-        let rdate_element = document.select(&selector).next().unwrap();
-        let release_date = rdate_element.text().collect::<Vec<_>>().join(" ");
-        let rd_split = release_date.split(" | ").collect::<Vec<_>>();
-        let mut catalog_number = None;
-        if rd_split.len() >= 2 {
-            catalog_number = Some(rd_split[0].trim().to_string());
-        }
-        track.catalog_number = catalog_number;
+        track.catalog_number = document.select(&selector).next()
+            .map(|e| e.text().collect::<Vec<_>>().join(" "))
+            .and_then(|release_date| {
+                let rd_split = release_date.split(" | ").collect::<Vec<_>>();
+                (rd_split.len() >= 2).then(|| rd_split[0].trim().to_string())
+            });
 
         // Album artists
         selector = Selector::parse("h1.artists").unwrap();
-        let album_artists_element = document.select(&selector).next().unwrap();
-        let album_artists_text = album_artists_element.text().collect::<Vec<_>>().join(" ");
-        let album_artists: Vec<String> = album_artists_text.split(",").map(|i| i.trim().to_string()).collect();
-        track.album_artists = album_artists;
+        if let Some(album_artists_element) = document.select(&selector).next() {
+            let album_artists_text = album_artists_element.text().collect::<Vec<_>>().join(" ");
+            track.album_artists = album_artists_text.split(",").map(|i| i.trim().to_string()).collect();
+        }
 
         // Track number
-        selector = Selector::parse(&format!("div.trk-row.ptk-{}", track.track_id.as_ref().unwrap())).unwrap();
-        let track_element = document.select(&selector).next().unwrap();
-        selector = Selector::parse("div.tnum").unwrap();
-        let track_number_element = track_element.select(&selector).next().unwrap();
-        let track_number_text = track_number_element.text().collect::<Vec<_>>().join("");
-        if let Ok(tn) = track_number_text.trim().parse() {
-            track.track_number = Some(TrackNumber::Number(tn));
+        if let Some(track_id) = track.track_id.as_ref() {
+            selector = Selector::parse(&format!("div.trk-row.ptk-{}", track_id)).unwrap();
+            if let Some(track_element) = document.select(&selector).next() {
+                selector = Selector::parse("div.tnum").unwrap();
+                if let Some(track_number_element) = track_element.select(&selector).next() {
+                    let track_number_text = track_number_element.text().collect::<Vec<_>>().join("");
+                    if let Ok(tn) = track_number_text.trim().parse() {
+                        track.track_number = Some(TrackNumber::Number(tn));
+                    }
+                }
+            }
         }
 
         // Track total
@@ -186,13 +204,13 @@ impl Traxsource {
 
         // Album art
         selector = Selector::parse("div.t-image img").unwrap();
-        let img_element = document.select(&selector).next().unwrap();
-        let art_url = img_element.value().attr("src").unwrap();
-        track.art = Some(art_url.to_owned());
+        if let Some(art_url) = document.select(&selector).next().and_then(|e| e.value().attr("src")) {
+            track.art = Some(art_url.to_owned());
 
-        // Pre fetch album art since traxsource changed something
-        if album_art {
-            self.client.get(art_url).header("Referer", "https://www.traxsource.com/").send().ok();
+            // Pre fetch album art since traxsource changed something
+            if album_art {
+                self.client.get(art_url).header("Referer", "https://www.traxsource.com/").send().ok();
+            }
         }
 
         Ok(())

@@ -101,6 +101,12 @@ impl Discogs {
 
         // Save last reqeust time for rate limitting
         self.last_request = timestamp!();
+
+        // Surface non-2xx responses clearly (revoked/invalid token, a removed or private
+        // release, a block page) instead of letting the caller blindly parse the error body
+        // as if it were the expected struct shape - same pattern already used in
+        // musicbrainz.rs and bpmsupreme.rs.
+        let response = response.error_for_status().map_err(|e| anyhow!("Discogs returned an error: {e}"))?;
         Ok(response)
     }
 
@@ -300,6 +306,9 @@ pub struct DiscogsTrack {
     pub position: String,
     pub title: String,
     pub artists: Option<Vec<ExtraArtist>>,
+    /// Some releases (compilations, various-artist sets) omit duration for individual
+    /// tracks entirely - default to empty rather than failing the whole release parse.
+    #[serde(default)]
     pub duration: String
 }
 
@@ -331,6 +340,10 @@ pub struct ReleaseFormat {
 pub struct ReleaseMaster {
     pub id: i64,
     pub styles: Option<Vec<String>>,
+    // Required in practice, but default to empty instead of failing the whole release
+    // parse if Discogs ever omits it (same class of change that broke Spotify's
+    // `popularity` and Beatport's `__NEXT_DATA__`).
+    #[serde(default)]
     pub genres: Vec<String>,
     pub year: Option<i16>,
     pub artists: Vec<Artist>,

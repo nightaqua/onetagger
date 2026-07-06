@@ -97,7 +97,10 @@ pub struct BeatsourceSearchResponse {
 pub struct BeatsourceTrack {
     pub artists: Vec<BeatsourceSmall>,
     pub bpm: Option<i64>,
-    pub catalog_number: String,
+    // Same underlying API family as Beatport (same parent company), whose equivalent
+    // struct already treats these two as optional - a track without a catalog number or
+    // publish date shouldn't fail the whole search response.
+    pub catalog_number: Option<String>,
     pub genre: BeatsourceSmall,
     pub id: i64,
     pub isrc: Option<String>,
@@ -106,7 +109,7 @@ pub struct BeatsourceTrack {
     pub mix_name: Option<String>,
     pub name: String,
     /// YYYY-MM-DD
-    pub publish_date: String,
+    pub publish_date: Option<String>,
     pub release: BeatsourceRelease,
     pub remixers: Vec<BeatsourceSmall>,
     pub slug: String
@@ -135,12 +138,12 @@ impl BeatsourceTrack {
             ),
             url: format!("https://beatsource.com/track/{}/{}", self.slug, self.id),
             label: Some(self.release.label.name),
-            catalog_number: Some(self.catalog_number),
+            catalog_number: self.catalog_number,
             track_id: Some(self.id.to_string()),
             release_id: Some(self.release.id.to_string()),
             duration: self.length_ms.map(|ms| Duration::from_millis(ms)).unwrap_or(Duration::ZERO).into(),
             remixers: self.remixers.into_iter().map(|r| r.name).collect(),
-            release_date: NaiveDate::parse_from_str(&self.publish_date, "%Y-%m-%d").ok(),
+            release_date: self.publish_date.as_ref().and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()),
             isrc: self.isrc,
             thumbnail: self.release.image.map(|i| i.dynamic_uri
                 .replace("{w}", "150")

@@ -238,11 +238,21 @@ async function apply() {
     let response: any = await $1t.manualTag.value.apply(selected.value, path!.value!, cachedConfig as AutotaggerConfig);
     // All ok
     if (response.status == 'ok') {
-        $q.notify({
-            message: "Track saved!",
-            timeout: 3000,
-            position: 'top-right'
-        });
+        if (response.warning) {
+            $q.notify({
+                message: response.warning,
+                color: 'warning',
+                textColor: 'black',
+                timeout: 6000,
+                position: 'top-right'
+            });
+        } else {
+            $q.notify({
+                message: "Track saved!",
+                timeout: 3000,
+                position: 'top-right'
+            });
+        }
     // Show error
     } else {
         await new Promise((r, _) => {
