@@ -934,10 +934,17 @@ impl Tagger {
         MatchingUtils::sort_tracks(&mut tracks, config);
         let mut track = tracks.remove(0);
         drop(tracks);
-        match tagger.extend_track(&mut track.track, config) {
-            Ok(_) => {},
-            Err(e) => warn!("Failed extending track: {e}"),
-        }
+        // NOTE: extend_track fetches the full record (genre, label, catalog number, etc.) -
+        // the search-stage match only has sparse fields. If this fails we still write whatever
+        // we have rather than discarding a real match, but the failure must surface somewhere
+        // visible, otherwise the file gets marked Ok with silently incomplete tags.
+        let extend_failure = match tagger.extend_track(&mut track.track, config) {
+            Ok(_) => None,
+            Err(e) => {
+                warn!("Failed extending track: {e}");
+                Some(format!("Match found (accuracy {:.0}%), but failed fetching full details, tags may be incomplete: {e}", track.accuracy * 100.0))
+            },
+        };
 
         // Save
         out.release_id = track.track.release_id.clone();
@@ -946,6 +953,7 @@ impl Tagger {
             Ok(_) => {
                 out.accuracy = Some(track.accuracy);
                 out.status = TaggingState::Ok;
+                out.message = extend_failure;
             },
             Err(e) => {
                 error!("Failed writing tags to file: {e}");

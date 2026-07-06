@@ -100,14 +100,33 @@ impl Beatport {
             let mut token = self.access_token.lock().unwrap();
 
             if (*token).is_none() {
-                let mut response: BeatportOAuth = self.client.post("https://account.beatport.com/o/token/")
+                // These credentials are bundled with the app (not user-specific) - Beatport
+                // could revoke or rotate them at any time since they're visible in this public
+                // repo. Check the status/body explicitly instead of blindly parsing as
+                // BeatportOAuth, so that scenario surfaces as a clear diagnostic instead of a
+                // generic "missing field access_token" JSON decode error.
+                let resp = self.client.post("https://account.beatport.com/o/token/")
                     .form(&json!({
                         "client_id": "2tiTbKxmQFwnbFjMONU4k7njMRZmV3ZMwRBndiZs",
                         "client_secret": "RDUJyAk4zFEGtQ8rsTmylDSfxmALRNBn3D1BsRr7MKi3oa1TL9Mq9QxqUPK7loiumXolEWbJcWa4IGAhtwnTz1cSXClGJ1tkkNCNWwRwjxIKTZJKOJxbwaNt0Rm3WG0v",
                         "grant_type": "client_credentials"
                     }))
-                    .send()?
-                    .json()?;
+                    .send()?;
+
+                if !resp.status().is_success() {
+                    let status = resp.status();
+                    let body = resp.text().unwrap_or_default();
+                    return Err(anyhow!(
+                        "Beatport rejected the OAuth request (status {status}): {body}. \
+                        The bundled API credentials may have been revoked or rotated by Beatport - \
+                        this needs a code update, not a settings change."
+                    ));
+                }
+
+                let mut response: BeatportOAuth = resp.json().map_err(|e| anyhow!(
+                    "Beatport's OAuth response didn't match the expected shape ({e}) - \
+                    the bundled API credentials may have been revoked, or Beatport changed the endpoint."
+                ))?;
 
                 response.expires_in = response.expires_in * 1000 + timestamp!() - 10_000;
                 *token = Some(response);
