@@ -90,6 +90,10 @@ impl AudioPlayer {
                             }
                             // Sync
                             tx.send(!player.is_paused()).ok();
+                        } else {
+                            // No track loaded yet (e.g. seek raced ahead of a pending Load) -
+                            // still reply so AudioPlayer::seek()'s blocking recv() never hangs.
+                            tx.send(false).ok();
                         }
                     }
                 }
